@@ -456,7 +456,9 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "Prebuilt **TDLib v${VER}** for Windows x64 and Linux x64 (\`tdlib/td@${COMMIT}\`, ref \`${REF}\`)."
+            echo "Prebuilt **TDLib v${VER}** for Windows x64 and Linux x64."
+            echo
+            echo "Upstream commit: [\`${COMMIT:0:7}\`](https://github.com/tdlib/td/commit/${COMMIT}) — \`tdlib/td\` ref \`${REF}\`"
             echo
             echo "Build reason: ${REASON}"
             if [ -n "$PREV" ]; then
