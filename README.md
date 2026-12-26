@@ -19,7 +19,7 @@
 | Ассет | Платформа | Тулчейн |
 |---|---|---|
 | `tdlib-v<ver>-windows-x64.zip` | Windows x64 | MinGW-w64 UCRT64 (MSYS2), gcc |
-| `tdlib-v<ver>-linux-x64.tar.gz` | Linux x64, glibc | gcc (Ubuntu 24.04) |
+| `tdlib-v<ver>-linux-x64.tar.gz` | Linux x64, glibc >= 2.43 | gcc (Ubuntu 26.04) |
 | `tdlib-v<ver>-linux-x64-musl.tar.gz` | Linux x64, musl | gcc (Alpine 3.22) |
 | `tdlib-v<ver>-macos-arm64.tar.gz` | macOS arm64 | clang (macos-15) |
 | `tdlib-v<ver>-macos-x64.tar.gz` | macOS x64 | clang (macos-15-intel) |
@@ -160,7 +160,7 @@ lib.td_json_client_destroy(c)
 
 ### Совместимость
 
-- **Linux glibc** — Ubuntu 24.04 (glibc 2.39, gcc 13): Ubuntu 24.04/26.04, Debian 13, RHEL 10+ и др. с glibc >= 2.39. Системные `libssl.so.3`, `libcrypto.so.3`, `libz.so.1`. Для старых дистрибутивов можно поменять `runs-on` джобы `linux` на `ubuntu-22.04`.
+- **Linux glibc** — Ubuntu 26.04 (glibc 2.43, gcc 15.2): дистрибутивы с glibc >= 2.43 (Ubuntu 26.04+, свежие Debian/RHEL). OpenSSL 3 и zlib слинкованы статически, из внешних зависимостей только glibc, `libstdc++`/`libgcc`. Для более старых дистрибутивов бери musl-сборку `tdjson-linux-x64-musl.tar.gz` (или поменяй `runs-on` джобы `linux` на `ubuntu-24.04`).
 - **Linux musl** — Alpine 3.22: OpenSSL 3 и zlib из Alpine (собраны под musl), внешние зависимости — musl libc, `libstdc++`/`libgcc`, `libssl.so.3`, `libcrypto.so.3`, `libz.so.1`. Работает на musl-дистрибутивах (Alpine и т.п.) без glibc; на целевой системе нужны OpenSSL 3 и zlib.
 - **macOS** — собраны на macOS 15 под arm64 (Apple Silicon) и x64 (Intel). Статический OpenSSL 3 из Homebrew, системный zlib, install name `@rpath/libtdjson.dylib`, ad-hoc подпись.
 - **Windows** — MSYS2 UCRT64 gcc (базовый x86-64, UCRT), OpenSSL и zlib статически, рантайм-DLL MinGW приложены.
@@ -194,7 +194,7 @@ Every release (`tdlib-v<version>-<sha>` for master builds, `tdlib-v<version>` fo
 | Asset | Platform | Toolchain |
 |---|---|---|
 | `tdlib-v<ver>-windows-x64.zip` | Windows x64 | MinGW-w64 UCRT64 (MSYS2), gcc |
-| `tdlib-v<ver>-linux-x64.tar.gz` | Linux x64, glibc | gcc (Ubuntu 24.04) |
+| `tdlib-v<ver>-linux-x64.tar.gz` | Linux x64, glibc >= 2.43 | gcc (Ubuntu 26.04) |
 | `tdlib-v<ver>-linux-x64-musl.tar.gz` | Linux x64, musl | gcc (Alpine 3.22) |
 | `tdlib-v<ver>-macos-arm64.tar.gz` | macOS arm64 | clang (macos-15) |
 | `tdlib-v<ver>-macos-x64.tar.gz` | macOS x64 | clang (macos-15-intel) |
@@ -335,7 +335,7 @@ lib.td_json_client_destroy(c)
 
 ### Compatibility notes
 
-- **Linux glibc** — built on Ubuntu 24.04 (glibc 2.39, gcc 13): runs on Ubuntu 24.04/26.04, Debian 13, RHEL 10+ and other distros with glibc >= 2.39. Needs system `libssl.so.3`, `libcrypto.so.3`, `libz.so.1`. For older distros change `runs-on` of the `linux` job to `ubuntu-22.04`.
+- **Linux glibc** — built on Ubuntu 26.04 (glibc 2.43, gcc 15.2): distros with glibc >= 2.43 (Ubuntu 26.04+, recent Debian/RHEL). OpenSSL 3 and zlib are linked statically; the only external deps are glibc and `libstdc++`/`libgcc`. For older distros use the musl build `tdjson-linux-x64-musl.tar.gz` (or change `runs-on` of the `linux` job to `ubuntu-24.04`).
 - **Linux musl** — built in Alpine 3.22: OpenSSL 3 and zlib from Alpine (musl-built); external deps are musl libc, `libstdc++`/`libgcc`, `libssl.so.3`, `libcrypto.so.3`, `libz.so.1`. Runs on musl distros (Alpine, etc.) without glibc; the target needs OpenSSL 3 and zlib.
 - **macOS** — built on macOS 15 for arm64 (Apple Silicon) and x64 (Intel). Static Homebrew OpenSSL 3, system zlib, install name `@rpath/libtdjson.dylib`, ad-hoc signed.
 - **Windows** — MSYS2 UCRT64 gcc (x86-64 baseline, UCRT), OpenSSL/zlib linked statically, MinGW runtime DLLs bundled.
