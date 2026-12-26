@@ -628,13 +628,17 @@ jobs:
           - arch: x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 300
+    timeout-minutes: 90
     env:
       TD_VERSION: ${{ needs.resolve.outputs.version }}
       TD_COMMIT: ${{ needs.resolve.outputs.commit }}
       TD_REF: ${{ needs.resolve.outputs.ref }}
       TD_ARCH: ${{ matrix.arch }}
       TD_JOBS: "3"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
     steps:
       - name: Checkout TDLib ${{ needs.resolve.outputs.version }} (${{ needs.resolve.outputs.ref }})
         run: |
@@ -652,7 +656,7 @@ jobs:
       - name: Install build dependencies
         run: |
           set -euo pipefail
-          brew install gperf openssl@3 ccache
+          brew install --formula gperf openssl@3 ccache
 
       - name: Restore ccache
         id: ccache
