@@ -10,7 +10,7 @@
 
 ## Русский
 
-Готовые сборки `tdjson` из [TDLib](https://github.com/tdlib/td) для **Windows x64**, **Linux x64 (glibc и musl)** и **macOS (arm64 / x64)**. Пересобираются автоматически из upstream-ветки `tdlib/td` master.
+Готовые сборки `tdjson` из [TDLib](https://github.com/tdlib/td) для **Windows x64**, **Linux x64 (glibc и musl)** и **macOS arm64**. Пересобираются автоматически из upstream-ветки `tdlib/td` master.
 
 ### Что в релизах
 
@@ -21,14 +21,13 @@
 | `tdlib-v<ver>-windows-x64.zip` | Windows x64 | MinGW-w64 UCRT64 (MSYS2), gcc |
 | `tdlib-v<ver>-linux-x64.tar.gz` | Linux x64, glibc | gcc (Ubuntu 24.04) |
 | `tdlib-v<ver>-linux-x64-musl.tar.gz` | Linux x64, musl | gcc (Alpine 3.22) |
-| `tdlib-v<ver>-macos-arm64.tar.gz` | macOS arm64 | clang (macos-15) |
-| `tdlib-v<ver>-macos-x64.tar.gz` | macOS x64 | clang (macos-15-intel) |
+| `tdlib-v<ver>-macos-arm64.tar.gz` | macOS arm64 (Apple Silicon) | clang (macos-15) |
 | `SHA256SUMS` | — | проверка: `sha256sum -c SHA256SUMS` |
 
 Все сборки: `Release`, LTO off, только target `tdjson`, `strip`, обязательный smoke-тест (`td_json_client_create` + `getOption "version"`).
 
 ```
-tdlib-v<ver>-windows-x64/       tdlib-v<ver>-linux-x64[-musl]/   tdlib-v<ver>-macos-<arch>/
+tdlib-v<ver>-windows-x64/       tdlib-v<ver>-linux-x64[-musl]/   tdlib-v<ver>-macos-arm64/
   include/td/telegram/            include/td/telegram/             include/td/telegram/
   lib/libtdjson.dll.a             lib/libtdjson.so                 lib/libtdjson*.dylib*
   bin/libtdjson.dll               lib/libtdjson.so.<ver>           (@rpath install name)
@@ -46,7 +45,6 @@ https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-windows-x
 https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-linux-x64.tar.gz
 https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-linux-x64-musl.tar.gz
 https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-macos-arm64.tar.gz
-https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-macos-x64.tar.gz
 https://github.com/rxzsu/tdjson-builds/releases/latest/download/SHA256SUMS
 ```
 
@@ -86,7 +84,7 @@ gcc app.c -Iinclude -Llib -ltdjson -o app.exe
 # Linux (glibc или musl)
 gcc app.c -Iinclude -Llib -ltdjson -Wl,-rpath,'$ORIGIN/lib' -o app
 
-# macOS (arm64 / x64)
+# macOS arm64 (Apple Silicon)
 clang app.c -Iinclude -Llib -ltdjson -Wl,-rpath,@loader_path/lib -o app
 
 ```
@@ -163,7 +161,7 @@ lib.td_json_client_destroy(c)
 
 - **Linux glibc** — Ubuntu 24.04 (glibc 2.39, gcc 13): Ubuntu 24.04/26.04, Debian 13, RHEL 10+ и др. с glibc >= 2.39. Системные `libssl.so.3`, `libcrypto.so.3`, `libz.so.1`. Для более старых дистрибутивов бери musl-сборку `tdjson-linux-x64-musl.tar.gz` (или поменяй `runs-on` джобы `linux` на `ubuntu-22.04`).
 - **Linux musl** — Alpine 3.22: OpenSSL 3 и zlib из Alpine (собраны под musl), внешние зависимости — musl libc, `libstdc++`/`libgcc`, `libssl.so.3`, `libcrypto.so.3`, `libz.so.1`. Работает на musl-дистрибутивах (Alpine и т.п.) без glibc; на целевой системе нужны OpenSSL 3 и zlib.
-- **macOS** — собраны на macOS 15 под arm64 (Apple Silicon) и x64 (Intel). OpenSSL 3 из Homebrew (динамически), системный zlib, install name `@rpath/libtdjson*.dylib`.
+- **macOS** — собрана на macOS 15 под arm64 (Apple Silicon). OpenSSL 3 из Homebrew (динамически), системный zlib, install name `@rpath/libtdjson*.dylib`.
 - **Windows** — MSYS2 UCRT64 gcc (базовый x86-64, UCRT), OpenSSL и zlib статически, рантайм-DLL MinGW приложены.
 
 `BUILD_INFO.txt` в каждом архиве хранит точные версии тулчейна.
@@ -173,7 +171,7 @@ lib.td_json_client_destroy(c)
 - **ccache** + кэш GitHub Actions отдельно для каждой платформы, ключ по коммиту; `restore` из свежего кэша той же платформы, `save` даже при упавшей сборке (`CCACHE_COMPILERCHECK=content`, `CCACHE_NOHASHDIR=1`, `CCACHE_MAXSIZE=2G`).
 - **Кэш пакетов MSYS2** через `msys2/setup-msys2` (`cache: true`, `update: false`).
 - Собирается только target `tdjson` (без тестов и статических либ), LTO off.
-- Все 4 платформы собираются параллельно; релиз публикуется, только если все билды успешны.
+- Все 4 сборки собираются параллельно; релиз публикуется, только если все билды успешны.
 - Сам репо не чекаутится — только depth-1 fetch upstream-коммита.
 
 ### Лицензия
@@ -186,7 +184,7 @@ lib.td_json_client_destroy(c)
 
 [RU](#русский) | **EN**
 
-Prebuilt [TDLib](https://github.com/tdlib/td) `tdjson` shared libraries for **Windows x64**, **Linux x64 (glibc and musl)** and **macOS (arm64 / x64)**, rebuilt automatically from upstream `tdlib/td` master.
+Prebuilt [TDLib](https://github.com/tdlib/td) `tdjson` shared libraries for **Windows x64**, **Linux x64 (glibc and musl)** and **macOS arm64**, rebuilt automatically from upstream `tdlib/td` master.
 
 ### What you get
 
@@ -197,14 +195,13 @@ Every release (`tdlib-v<version>-<sha>` for master builds, `tdlib-v<version>` fo
 | `tdlib-v<ver>-windows-x64.zip` | Windows x64 | MinGW-w64 UCRT64 (MSYS2), gcc |
 | `tdlib-v<ver>-linux-x64.tar.gz` | Linux x64, glibc | gcc (Ubuntu 24.04) |
 | `tdlib-v<ver>-linux-x64-musl.tar.gz` | Linux x64, musl | gcc (Alpine 3.22) |
-| `tdlib-v<ver>-macos-arm64.tar.gz` | macOS arm64 | clang (macos-15) |
-| `tdlib-v<ver>-macos-x64.tar.gz` | macOS x64 | clang (macos-15-intel) |
+| `tdlib-v<ver>-macos-arm64.tar.gz` | macOS arm64 (Apple Silicon) | clang (macos-15) |
 | `SHA256SUMS` | — | verify with `sha256sum -c SHA256SUMS` |
 
 All builds: `Release`, LTO off, only the `tdjson` target, stripped, smoke-tested (`td_json_client_create` + `getOption "version"`).
 
 ```
-tdlib-v<ver>-windows-x64/       tdlib-v<ver>-linux-x64[-musl]/   tdlib-v<ver>-macos-<arch>/
+tdlib-v<ver>-windows-x64/       tdlib-v<ver>-linux-x64[-musl]/   tdlib-v<ver>-macos-arm64/
   include/td/telegram/            include/td/telegram/             include/td/telegram/
   lib/libtdjson.dll.a             lib/libtdjson.so                 lib/libtdjson*.dylib*
   bin/libtdjson.dll               lib/libtdjson.so.<ver>           (@rpath install name)
@@ -222,7 +219,6 @@ https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-windows-x
 https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-linux-x64.tar.gz
 https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-linux-x64-musl.tar.gz
 https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-macos-arm64.tar.gz
-https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-macos-x64.tar.gz
 https://github.com/rxzsu/tdjson-builds/releases/latest/download/SHA256SUMS
 ```
 
@@ -262,7 +258,7 @@ gcc app.c -Iinclude -Llib -ltdjson -o app.exe
 # Linux (glibc or musl)
 gcc app.c -Iinclude -Llib -ltdjson -Wl,-rpath,'$ORIGIN/lib' -o app
 
-# macOS (arm64 / x64)
+# macOS arm64 (Apple Silicon)
 clang app.c -Iinclude -Llib -ltdjson -Wl,-rpath,@loader_path/lib -o app
 
 ```
@@ -339,7 +335,7 @@ lib.td_json_client_destroy(c)
 
 - **Linux glibc** — built on Ubuntu 24.04 (glibc 2.39, gcc 13): Ubuntu 24.04/26.04, Debian 13, RHEL 10+ and other distros with glibc >= 2.39. Needs system `libssl.so.3`, `libcrypto.so.3`, `libz.so.1`. For older distros use the musl build `tdjson-linux-x64-musl.tar.gz` (or change `runs-on` of the `linux` job to `ubuntu-22.04`).
 - **Linux musl** — built in Alpine 3.22: OpenSSL 3 and zlib from Alpine (musl-built); external deps are musl libc, `libstdc++`/`libgcc`, `libssl.so.3`, `libcrypto.so.3`, `libz.so.1`. Runs on musl distros (Alpine, etc.) without glibc; the target needs OpenSSL 3 and zlib.
-- **macOS** — built on macOS 15 for arm64 (Apple Silicon) and x64 (Intel). Dynamic Homebrew OpenSSL 3, system zlib, `@rpath/libtdjson*.dylib` install name.
+- **macOS** — built on macOS 15 for arm64 (Apple Silicon). Dynamic Homebrew OpenSSL 3, system zlib, `@rpath/libtdjson*.dylib` install name.
 - **Windows** — MSYS2 UCRT64 gcc (x86-64 baseline, UCRT), OpenSSL/zlib linked statically, MinGW runtime DLLs bundled.
 
 `BUILD_INFO.txt` in each archive records the exact toolchain versions used.
@@ -349,7 +345,7 @@ lib.td_json_client_destroy(c)
 - **ccache** + GitHub Actions cache per platform, keyed by commit; `restore` from the newest cache of the same platform, `save` even when the build fails (`CCACHE_COMPILERCHECK=content`, `CCACHE_NOHASHDIR=1`, `CCACHE_MAXSIZE=2G`).
 - **MSYS2 package cache** via `msys2/setup-msys2` (`cache: true`, `update: false`).
 - Only the `tdjson` target is compiled (no tests, no static libs), LTO off.
-- All 4 platforms build in parallel; the release job only runs when every build succeeds.
+- All 4 builds run in parallel; the release job only runs when every build succeeds.
 - The repo itself is never checked out — only a depth-1 fetch of the upstream commit.
 
 ### License
