@@ -615,10 +615,137 @@ jobs:
           path: .ccache
           key: ccache-linux-musl-${{ needs.resolve.outputs.commit }}
 
+  macos:
+    name: macos-${{ matrix.arch }} (clang)
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    env:
+      TD_VERSION: ${{ needs.resolve.outputs.version }}
+      TD_COMMIT: ${{ needs.resolve.outputs.commit }}
+      TD_REF: ${{ needs.resolve.outputs.ref }}
+      TD_ARCH: ${{ matrix.arch }}
+      TD_JOBS: "3"
+    steps:
+      - name: Checkout TDLib ${{ needs.resolve.outputs.version }} (${{ needs.resolve.outputs.ref }})
+        run: |
+          set -euo pipefail
+          git init -q td
+          cd td
+          git remote add origin "$TD_REPO"
+          if ! git fetch -q --depth 1 origin "$TD_COMMIT"; then
+            echo "fetch by sha failed, falling back to ref clone"
+            git fetch -q --depth 1 origin "$TD_REF"
+          fi
+          git checkout -q FETCH_HEAD
+          echo "checked out $(git rev-parse HEAD) - $(git log -1 --format=%s)"
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          brew install gperf openssl@3
+
+      - name: Build tdjson
+        run: |
+          set -euo pipefail
+          {
+            echo "clang=$(clang --version | head -1)"
+            echo "cmake=$(cmake --version | head -1)"
+            echo "ninja=$(ninja --version)"
+            echo "openssl=$(brew list --versions openssl@3)"
+            echo "gperf=$(gperf --version | head -1)"
+            echo "macos=$(sw_vers -productVersion)"
+            echo "arch=$(uname -m)"
+          } > toolchain.txt
+          cat toolchain.txt
+
+          # dynamic homebrew openssl@3 + system zlib; @rpath install name
+          cmake -S td -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/tdlib" \
+            -DCMAKE_INSTALL_NAME_DIR=@rpath \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+            -DTD_INSTALL_STATIC_LIBRARIES=OFF \
+            -DTD_ENABLE_LTO=OFF
+
+          cmake --build build --target tdjson --parallel "$TD_JOBS"
+
+          find build -maxdepth 1 -name 'libtdjson*.dylib' -type f -exec strip -x {} \;
+          cmake --install build
+
+          echo "--- dylib:"
+          ls -lh tdlib/lib/libtdjson*.dylib*
+          echo "--- dependencies:"
+          otool -L tdlib/lib/libtdjson.dylib
+
+      - name: Smoke test tdjson
+        run: |
+          set -euo pipefail
+          cat > smoke.c <<'EOF'
+          #include <td/telegram/td_json_client.h>
+          #include <stdio.h>
+          #include <string.h>
+          int main(void) {
+            void *client = td_json_client_create();
+            const char *r = td_json_client_execute(client, "{\"@type\":\"getOption\",\"name\":\"version\"}");
+            int ok = r != NULL && strstr(r, "\"@type\":\"optionValueString\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
+            printf("tdjson smoke: %s\n", r ? r : "NULL");
+            td_json_client_destroy(client);
+            return ok ? 0 : 1;
+          }
+          EOF
+          clang -Itdlib/include -Ltdlib/lib -Wl,-rpath,"$PWD/tdlib/lib" -o smoke smoke.c -ltdjson
+          ./smoke
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          name="tdlib-v${TD_VERSION}-macos-${TD_ARCH}"
+          stage="$PWD/stage/$name"
+          mkdir -p "$stage/lib"
+          cp -a tdlib/include "$stage/"
+          cp -a tdlib/lib/libtdjson*.dylib* "$stage/lib/"
+          cp td/LICENSE_1_0.txt "$stage/"
+          rm -rf "$stage/lib/cmake" "$stage/lib/pkgconfig" || true
+
+          {
+            echo "tdlib_version: ${TD_VERSION}"
+            echo "platform: macos-${TD_ARCH}"
+            echo "arch: ${TD_ARCH}"
+            echo "toolchain: clang (macos, ${TD_ARCH})"
+            echo "commit: ${TD_COMMIT}"
+            echo "ref: ${TD_REF}"
+            echo "built_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > "$stage/BUILD_INFO.txt"
+          cat toolchain.txt >> "$stage/BUILD_INFO.txt"
+
+          test -f "$stage/include/td/telegram/td_json_client.h"
+          test -f "$stage/include/td/telegram/tdjson_export.h"
+          test -f "$stage/lib/libtdjson.dylib"
+
+          tar -C "$PWD/stage" -czf "$name.tar.gz" "$name"
+          ls -lh "$name.tar.gz"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tdlib-macos-${{ matrix.arch }}
+          path: tdlib-v${{ needs.resolve.outputs.version }}-macos-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: Publish release
-    needs: [resolve, windows, linux, linux_musl]
-    if: needs.resolve.outputs.build == 'true' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.linux_musl.result == 'success'
+    needs: [resolve, windows, linux, linux_musl, macos]
+    if: needs.resolve.outputs.build == 'true' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.linux_musl.result == 'success' && needs.macos.result == 'success'
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -637,6 +764,8 @@ jobs:
           cp -f "tdlib-v${VER}-windows-x64.zip" "tdjson-windows-x64.zip"
           cp -f "tdlib-v${VER}-linux-x64.tar.gz" "tdjson-linux-x64.tar.gz"
           cp -f "tdlib-v${VER}-linux-x64-musl.tar.gz" "tdjson-linux-x64-musl.tar.gz"
+          cp -f "tdlib-v${VER}-macos-arm64.tar.gz" "tdjson-macos-arm64.tar.gz"
+          cp -f "tdlib-v${VER}-macos-x64.tar.gz" "tdjson-macos-x64.tar.gz"
           sha256sum *.zip *.tar.gz > SHA256SUMS
           sha256sum -c SHA256SUMS
           ls -lh
@@ -655,7 +784,7 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "Prebuilt **TDLib v${VER}** — Windows x64, Linux x64 (glibc + musl)."
+            echo "Prebuilt **TDLib v${VER}** — Windows x64, Linux x64 (glibc + musl), macOS arm64/x64."
             echo
             echo "Upstream commit: [\`${COMMIT:0:7}\`](https://github.com/tdlib/td/commit/${COMMIT}) — \`tdlib/td\` ref \`${REF}\`"
             echo
@@ -672,6 +801,8 @@ jobs:
             echo '| [`tdjson-windows-x64.zip`](https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-windows-x64.zip) | Windows x64, MinGW UCRT64 |'
             echo '| [`tdjson-linux-x64.tar.gz`](https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-linux-x64.tar.gz) | Linux x64, glibc >= 2.39 |'
             echo '| [`tdjson-linux-x64-musl.tar.gz`](https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-linux-x64-musl.tar.gz) | Linux x64, musl (Alpine) |'
+            echo '| [`tdjson-macos-arm64.tar.gz`](https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-macos-arm64.tar.gz) | macOS arm64 (Apple Silicon) |'
+            echo '| [`tdjson-macos-x64.tar.gz`](https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-macos-x64.tar.gz) | macOS x64 (Intel) |'
             echo
             echo '### Contents'
             echo
@@ -682,12 +813,13 @@ jobs:
             echo "  lib/libtdjson.dll.a      # Windows only (import lib for gcc/cgo)"
             echo "  bin/libtdjson.dll        # Windows only, + MinGW runtime DLLs"
             echo "  lib/libtdjson.so*        # Linux (glibc / musl)"
+            echo "  lib/libtdjson*.dylib*    # macOS (@rpath install name)"
             echo "  BUILD_INFO.txt           # exact toolchain versions"
             echo "  LICENSE_1_0.txt"
             echo '```'
             echo
             echo 'All builds: Release, LTO off, only `tdjson` target, stripped, smoke-tested (`getOption "version"`).'
-            echo 'Windows: static OpenSSL + zlib. Linux glibc: system OpenSSL 3 + zlib. Linux musl: Alpine OpenSSL 3 + zlib (musl-built, no glibc).'
+            echo 'Windows: static OpenSSL + zlib. Linux glibc: system OpenSSL 3 + zlib. Linux musl: Alpine OpenSSL 3 + zlib (musl-built, no glibc). macOS: Homebrew OpenSSL 3 (dynamic) + system zlib.'
             echo
             echo '### Verify'
             echo '```bash'
@@ -701,5 +833,5 @@ jobs:
             gh release upload "$TAG" dist/* --clobber
             gh release edit "$TAG" --notes-file notes.md
           else
-            gh release create "$TAG" dist/* --title "TDLib v${VER} (3 platforms)" --notes-file notes.md
+            gh release create "$TAG" dist/* --title "TDLib v${VER} (4 platforms)" --notes-file notes.md
           fi
