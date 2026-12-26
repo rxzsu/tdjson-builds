@@ -619,7 +619,7 @@ jobs:
     name: macos-arm64 (clang)
     needs: resolve
     if: needs.resolve.outputs.build == 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       TD_VERSION: ${{ needs.resolve.outputs.version }}
@@ -648,16 +648,16 @@ jobs:
       - name: Install build dependencies
         run: |
           set -euo pipefail
-          brew install --formula gperf openssl@3 ccache
+          brew install --formula gperf ccache  # openssl@3 is preinstalled on macos-26
 
       - name: Restore ccache
         id: ccache
         uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: ccache-macos-arm64-${{ needs.resolve.outputs.commit }}
+          key: ccache-macos26-arm64-${{ needs.resolve.outputs.commit }}
           restore-keys: |
-            ccache-macos-arm64-
+            ccache-macos26-arm64-
 
       - name: Build tdjson
         run: |
@@ -761,7 +761,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: .ccache
-          key: ccache-macos-arm64-${{ needs.resolve.outputs.commit }}
+          key: ccache-macos26-arm64-${{ needs.resolve.outputs.commit }}
 
   release:
     name: Publish release
