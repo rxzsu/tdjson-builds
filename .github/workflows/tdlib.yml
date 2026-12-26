@@ -252,7 +252,7 @@ jobs:
           int main(void) {
             void *client = td_json_client_create();
             const char *r = td_json_client_execute(client, "{\"@type\":\"getOption\",\"name\":\"version\"}");
-            int ok = r != NULL && strstr(r, "\"version\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
+            int ok = r != NULL && strstr(r, "\"@type\":\"optionValueString\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
             printf("tdjson smoke: %s\n", r ? r : "NULL");
             td_json_client_destroy(client);
             return ok ? 0 : 1;
@@ -412,7 +412,7 @@ jobs:
           int main(void) {
             void *client = td_json_client_create();
             const char *r = td_json_client_execute(client, "{\"@type\":\"getOption\",\"name\":\"version\"}");
-            int ok = r != NULL && strstr(r, "\"version\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
+            int ok = r != NULL && strstr(r, "\"@type\":\"optionValueString\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
             printf("tdjson smoke: %s\n", r ? r : "NULL");
             td_json_client_destroy(client);
             return ok ? 0 : 1;
@@ -527,14 +527,12 @@ jobs:
           } > toolchain.txt
           cat toolchain.txt
 
-          # static openssl/zlib: no glibc and no external ssl/zlib runtime deps
+          # Alpine's openssl/zlib are musl-built: no glibc dependency
           cmake -S td -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PWD/tdlib" \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DOPENSSL_USE_STATIC_LIBS=TRUE \
-            -DZLIB_USE_STATIC_LIBS=TRUE \
             -DTD_INSTALL_STATIC_LIBRARIES=OFF \
             -DTD_ENABLE_LTO=OFF
 
@@ -562,7 +560,7 @@ jobs:
           int main(void) {
             void *client = td_json_client_create();
             const char *r = td_json_client_execute(client, "{\"@type\":\"getOption\",\"name\":\"version\"}");
-            int ok = r != NULL && strstr(r, "\"version\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
+            int ok = r != NULL && strstr(r, "\"@type\":\"optionValueString\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
             printf("tdjson smoke: %s\n", r ? r : "NULL");
             td_json_client_destroy(client);
             return ok ? 0 : 1;
@@ -728,7 +726,7 @@ jobs:
           int main(void) {
             void *client = td_json_client_create();
             const char *r = td_json_client_execute(client, "{\"@type\":\"getOption\",\"name\":\"version\"}");
-            int ok = r != NULL && strstr(r, "\"version\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
+            int ok = r != NULL && strstr(r, "\"@type\":\"optionValueString\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
             printf("tdjson smoke: %s\n", r ? r : "NULL");
             td_json_client_destroy(client);
             return ok ? 0 : 1;
@@ -858,7 +856,7 @@ jobs:
             echo '```'
             echo
             echo 'All builds: Release, LTO off, only `tdjson` target, stripped, smoke-tested (`getOption "version"`).'
-            echo 'Windows: static OpenSSL + zlib. Linux musl: static OpenSSL + zlib. Linux glibc: system OpenSSL 3 + zlib. macOS: static Homebrew OpenSSL 3 + system zlib.'
+            echo 'Windows: static OpenSSL + zlib. Linux musl: Alpine OpenSSL 3 + zlib (musl-built, no glibc). Linux glibc: system OpenSSL 3 + zlib. macOS: static Homebrew OpenSSL 3 + system zlib.'
             echo
             echo '### Verify'
             echo '```bash'
