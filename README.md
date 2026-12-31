@@ -3,6 +3,9 @@
 [![CI](https://github.com/rxzsu/tdjson-builds/actions/workflows/tdlib.yml/badge.svg)](https://github.com/rxzsu/tdjson-builds/actions/workflows/tdlib.yml)
 [![Latest release](https://img.shields.io/github/v/release/rxzsu/tdjson-builds?display_name=tag)](https://github.com/rxzsu/tdjson-builds/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/rxzsu/tdjson-builds/total)](https://github.com/rxzsu/tdjson-builds/releases)
+[![Stars](https://img.shields.io/github/stars/rxzsu/tdjson-builds?style=social)](https://github.com/rxzsu/tdjson-builds/stargazers)
+
+**⭐ Полезно? Поставь звезду репозиторию — это помогает другим найти сборки.**
 
 **RU** | [EN](#english)
 
@@ -185,6 +188,8 @@ lib.td_json_client_destroy(c)
 ## English
 
 [RU](#русский) | **EN**
+
+> ⭐ Find these builds useful? Star the repo — it helps others discover them.
 
 Prebuilt [TDLib](https://github.com/tdlib/td) `tdjson` shared libraries for **Windows x64**, **Linux x64 (glibc and musl)** and **macOS arm64**, rebuilt automatically from upstream `tdlib/td` master; new upstream `v1.8.x` tags are built once, when first seen.
 
