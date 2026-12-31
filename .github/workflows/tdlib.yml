@@ -8,9 +8,9 @@ on:
         required: false
         default: "master"
       force:
-        description: "Rebuild even if this commit was already released"
+        description: "Rebuild and re-upload even if this commit was already released"
         type: boolean
-        default: true
+        default: false
       min_commits:
         description: "Build master only after this many new upstream commits (unless max_age_days passed)"
         type: number
@@ -26,6 +26,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/tdlib.yml"
+      - ".github/actions/**"
 
 permissions:
   contents: read
@@ -41,6 +42,7 @@ jobs:
   resolve:
     name: Resolve upstream ref
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.r.outputs.version }}
       commit: ${{ steps.r.outputs.commit }}
@@ -61,23 +63,56 @@ jobs:
           MAX_AGE_DAYS: ${{ inputs.max_age_days }}
         run: |
           set -euo pipefail
-          req="${REQ:-master}"
+          req="${REQ:-}"
           min_commits="${MIN_COMMITS-10}"
           [ -n "$min_commits" ] || min_commits=10
           max_age_days="${MAX_AGE_DAYS-3}"
           [ -n "$max_age_days" ] || max_age_days=3
 
-          if [ "$req" = "master" ] || [ "$req" = "HEAD" ]; then
+          tag_commit() {
+            local c
+            c=$(git ls-remote "$TD_REPO" "refs/tags/$1^{}" | awk '{print $1}')
+            [ -n "$c" ] || c=$(git ls-remote "$TD_REPO" "refs/tags/$1" | awk '{print $1}')
+            echo "$c"
+          }
+
+          build=true
+          reason=""
+          prev=""
+
+          if [ -z "$req" ]; then
+            # scheduled / push run: a fresh upstream version tag wins over master.
+            # newest v* tag that has no release yet.
+            newest=""
+            tags=$(git ls-remote --tags --refs "$TD_REPO" 'refs/tags/v*' \
+                   | awk '{print $2}' | sed 's#^refs/tags/##' \
+                   | grep -E '^v[0-9]+(\.[0-9]+)+$' | sort -Vr | head -n 30 || true)
+            for t in $tags; do
+              if ! gh release view "tdlib-v${t#v}" >/dev/null 2>&1; then
+                newest="$t"
+                break
+              fi
+            done
+            if [ -n "$newest" ]; then
+              ref="$newest"
+              commit=$(tag_commit "$ref")
+              [ -n "$commit" ] || { echo "::error::cannot resolve tag ${ref}"; exit 1; }
+              reason="new upstream tag ${ref}"
+            else
+              ref="master"
+              commit=$(git ls-remote "$TD_REPO" refs/heads/master | awk '{print $1}')
+              [ -n "$commit" ] || { echo "::error::cannot resolve ${TD_REPO} master"; exit 1; }
+            fi
+          elif [ "$req" = "master" ] || [ "$req" = "HEAD" ]; then
             ref="master"
             commit=$(git ls-remote "$TD_REPO" refs/heads/master | awk '{print $1}')
+            [ -n "$commit" ] || { echo "::error::cannot resolve ${req}"; exit 1; }
           else
             ver="${req#v}"
             ref="v${ver}"
-            commit=$(git ls-remote "$TD_REPO" "refs/tags/${ref}^{}" | awk '{print $1}')
-            [ -n "$commit" ] || commit=$(git ls-remote "$TD_REPO" "refs/tags/${ref}" | awk '{print $1}')
+            commit=$(tag_commit "$ref")
             [ -n "$commit" ] || { echo "::error::tag ${ref} not found in tdlib/td"; exit 1; }
           fi
-          [ -n "$commit" ] || { echo "::error::cannot resolve ${req}"; exit 1; }
 
           ver=$(curl -fsSL "https://raw.githubusercontent.com/tdlib/td/${commit}/CMakeLists.txt" \
                 | sed -n 's/^project(TDLib VERSION \([0-9][0-9.]*\).*/\1/p' | head -n1)
@@ -89,17 +124,13 @@ jobs:
             tag="tdlib-v${ver}"
           fi
 
-          build=true
-          reason=""
-          prev=""
-
           if [ "$FORCE" = "true" ]; then
-            reason="forced via workflow_dispatch"
+            reason="${reason:-forced via workflow_dispatch}"
           elif gh release view "$tag" >/dev/null 2>&1; then
             build=false
             reason="release ${tag} already exists"
           elif [ "$ref" != "master" ]; then
-            reason="new version tag ${ref}"
+            reason="${reason:-new version tag ${ref}}"
           else
             # newest master build: tags look like tdlib-v1.8.72-abc1234.
             # publishedAt (not createdAt) advances even when assets are re-uploaded with --clobber.
@@ -153,19 +184,14 @@ jobs:
       TD_REF: ${{ needs.resolve.outputs.ref }}
       TD_JOBS: "3"
     steps:
-      - name: Checkout TDLib ${{ needs.resolve.outputs.version }} (${{ needs.resolve.outputs.ref }})
-        shell: bash
-        run: |
-          set -euo pipefail
-          git init -q td
-          cd td
-          git remote add origin "$TD_REPO"
-          if ! git fetch -q --depth 1 origin "$TD_COMMIT"; then
-            echo "fetch by sha failed, falling back to ref clone"
-            git fetch -q --depth 1 origin "$TD_REF"
-          fi
-          git checkout -q FETCH_HEAD
-          echo "checked out $(git rev-parse HEAD) - $(git log -1 --format=%s)"
+      - uses: actions/checkout@v7
+
+      - name: Fetch TDLib ${{ needs.resolve.outputs.version }} (${{ needs.resolve.outputs.ref }})
+        uses: ./.github/actions/tdlib-fetch
+        with:
+          repo: ${{ env.TD_REPO }}
+          commit: ${{ needs.resolve.outputs.commit }}
+          ref: ${{ needs.resolve.outputs.ref }}
 
       - name: Setup MSYS2 (UCRT64)
         uses: msys2/setup-msys2@v2.34.0
@@ -241,26 +267,6 @@ jobs:
           objdump -p tdlib/bin/libtdjson.dll | grep -i "DLL Name" | sort -u
           ccache -s || true
 
-      - name: Smoke test tdjson
-        shell: msys2 {0}
-        run: |
-          set -eu
-          cat > smoke.c <<'EOF'
-          #include <td/telegram/td_json_client.h>
-          #include <stdio.h>
-          #include <string.h>
-          int main(void) {
-            void *client = td_json_client_create();
-            const char *r = td_json_client_execute(client, "{\"@type\":\"getOption\",\"name\":\"version\"}");
-            int ok = r != NULL && strstr(r, "\"@type\":\"optionValueString\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
-            printf("tdjson smoke: %s\n", r ? r : "NULL");
-            td_json_client_destroy(client);
-            return ok ? 0 : 1;
-          }
-          EOF
-          gcc -Itdlib/include -Ltdlib/lib -o smoke.exe smoke.c -ltdjson
-          PATH="$PWD/tdlib/bin:$PATH" ./smoke.exe
-
       - name: Package
         shell: pwsh
         run: |
@@ -302,6 +308,12 @@ jobs:
           Compress-Archive -Path $stage -DestinationPath "$name.zip" -CompressionLevel Optimal
           Get-Item "$name.zip" | Select-Object Name, @{n = "MB"; e = { [math]::Round($_.Length / 1MB, 1) } }
 
+      - name: Smoke test packaged archive
+        uses: ./.github/actions/tdlib-smoke
+        with:
+          archive: tdlib-v${{ needs.resolve.outputs.version }}-windows-x64.zip
+          name: tdlib-v${{ needs.resolve.outputs.version }}-windows-x64
+
       - uses: actions/upload-artifact@v7
         with:
           name: tdlib-windows-x64
@@ -318,48 +330,72 @@ jobs:
           key: ccache-mingw-${{ needs.resolve.outputs.commit }}
 
   linux:
-    name: linux-x64 (gcc)
+    name: ${{ matrix.name }}
     needs: resolve
     if: needs.resolve.outputs.build == 'true'
-    # glibc 2.39 floor; older distros are covered by the musl build
     runs-on: ubuntu-24.04
+    container: ${{ matrix.container }}
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64 (glibc, ubuntu 24.04)
+            flavor: glibc
+            container: ubuntu:24.04
+            platform: linux-x64
+            ccache_key: linux-glibc
+            toolchain: gcc (ubuntu 24.04, glibc)
+          - name: linux-x64-musl (alpine 3.22)
+            flavor: musl
+            container: alpine:3.22
+            platform: linux-x64-musl
+            ccache_key: linux-musl
+            toolchain: gcc (alpine 3.22, musl)
     env:
       TD_VERSION: ${{ needs.resolve.outputs.version }}
       TD_COMMIT: ${{ needs.resolve.outputs.commit }}
       TD_REF: ${{ needs.resolve.outputs.ref }}
       TD_JOBS: "4"
+      FLAVOR: ${{ matrix.flavor }}
+      PLATFORM: ${{ matrix.platform }}
+      TOOLCHAIN: ${{ matrix.toolchain }}
     steps:
-      - name: Checkout TDLib ${{ needs.resolve.outputs.version }} (${{ needs.resolve.outputs.ref }})
-        run: |
-          set -euo pipefail
-          git init -q td
-          cd td
-          git remote add origin "$TD_REPO"
-          if ! git fetch -q --depth 1 origin "$TD_COMMIT"; then
-            echo "fetch by sha failed, falling back to ref clone"
-            git fetch -q --depth 1 origin "$TD_REF"
-          fi
-          git checkout -q FETCH_HEAD
-          echo "checked out $(git rev-parse HEAD) - $(git log -1 --format=%s)"
-
       - name: Install build dependencies
+        shell: sh
         run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            gperf ninja-build ccache libssl-dev zlib1g-dev
+          set -eu
+          if [ "$FLAVOR" = glibc ]; then
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends \
+              build-essential cmake ninja-build gperf ccache \
+              libssl-dev zlib1g-dev git curl ca-certificates
+          else
+            apk add --no-cache bash git curl tar zstd gcompat ca-certificates \
+              build-base cmake ninja gperf ccache openssl-dev zlib-dev linux-headers
+          fi
+
+      - uses: actions/checkout@v7
+
+      - name: Fetch TDLib ${{ needs.resolve.outputs.version }} (${{ needs.resolve.outputs.ref }})
+        uses: ./.github/actions/tdlib-fetch
+        with:
+          repo: ${{ env.TD_REPO }}
+          commit: ${{ needs.resolve.outputs.commit }}
+          ref: ${{ needs.resolve.outputs.ref }}
 
       - name: Restore ccache
         id: ccache
         uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: ccache-linux-${{ needs.resolve.outputs.commit }}
+          key: ccache-${{ matrix.ccache_key }}-${{ needs.resolve.outputs.commit }}
           restore-keys: |
-            ccache-linux-
+            ccache-${{ matrix.ccache_key }}-
 
       - name: Build tdjson
+        shell: bash
         run: |
           set -euo pipefail
           export CCACHE_DIR="$PWD/.ccache"
@@ -371,14 +407,20 @@ jobs:
             echo "cmake=$(cmake --version | head -1)"
             echo "ninja=$(ninja --version)"
             echo "ccache=$(ccache --version | head -1)"
-            echo "openssl=$(dpkg-query -W -f='${Version}' libssl-dev)"
-            echo "zlib=$(dpkg-query -W -f='${Version}' zlib1g-dev)"
+            if [ "$FLAVOR" = glibc ]; then
+              echo "openssl=$(dpkg-query -W -f='${Version}' libssl-dev)"
+              echo "zlib=$(dpkg-query -W -f='${Version}' zlib1g-dev)"
+              echo "glibc=$(ldd --version | head -1)"
+            else
+              echo "openssl=$(apk info -v openssl-dev)"
+              echo "zlib=$(apk info -v zlib-dev)"
+              echo "musl=$(ldd --version | head -1)"
+            fi
             echo "gperf=$(gperf --version | head -1)"
-            echo "glibc=$(ldd --version | head -1)"
           } > toolchain.txt
           cat toolchain.txt
 
-          # system shared openssl/zlib: fewer portability pitfalls than static libs on linux
+          # system shared openssl/zlib: distro-built (glibc or musl), fewer portability pitfalls
           cmake -S td -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PWD/tdlib" \
@@ -391,7 +433,6 @@ jobs:
 
           # strip debug info from the real .so (not the symlink) before install
           find build -maxdepth 1 -name 'libtdjson.so.*' -type f -exec strip --strip-unneeded {} \;
-
           cmake --install build
 
           echo "--- so:"
@@ -402,29 +443,11 @@ jobs:
           ldd tdlib/lib/libtdjson.so
           ccache -s || true
 
-      - name: Smoke test tdjson
-        run: |
-          set -euo pipefail
-          cat > smoke.c <<'EOF'
-          #include <td/telegram/td_json_client.h>
-          #include <stdio.h>
-          #include <string.h>
-          int main(void) {
-            void *client = td_json_client_create();
-            const char *r = td_json_client_execute(client, "{\"@type\":\"getOption\",\"name\":\"version\"}");
-            int ok = r != NULL && strstr(r, "\"@type\":\"optionValueString\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
-            printf("tdjson smoke: %s\n", r ? r : "NULL");
-            td_json_client_destroy(client);
-            return ok ? 0 : 1;
-          }
-          EOF
-          gcc -Itdlib/include -Ltdlib/lib -Wl,-rpath,"$PWD/tdlib/lib" -o smoke smoke.c -ltdjson
-          ./smoke
-
       - name: Package
+        shell: bash
         run: |
           set -euo pipefail
-          name="tdlib-v${TD_VERSION}-linux-x64"
+          name="tdlib-v${TD_VERSION}-${PLATFORM}"
           stage="$PWD/stage/$name"
           mkdir -p "$stage/lib"
           cp -a tdlib/include "$stage/"
@@ -434,9 +457,9 @@ jobs:
 
           {
             echo "tdlib_version: ${TD_VERSION}"
-            echo "platform: linux-x64"
+            echo "platform: ${PLATFORM}"
             echo "arch: x64"
-            echo "toolchain: gcc (ubuntu-24.04)"
+            echo "toolchain: ${TOOLCHAIN}"
             echo "commit: ${TD_COMMIT}"
             echo "ref: ${TD_REF}"
             echo "built_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -451,10 +474,16 @@ jobs:
           tar -C "$PWD/stage" -czf "$name.tar.gz" "$name"
           ls -lh "$name.tar.gz"
 
+      - name: Smoke test packaged archive
+        uses: ./.github/actions/tdlib-smoke
+        with:
+          archive: tdlib-v${{ needs.resolve.outputs.version }}-${{ matrix.platform }}.tar.gz
+          name: tdlib-v${{ needs.resolve.outputs.version }}-${{ matrix.platform }}
+
       - uses: actions/upload-artifact@v7
         with:
-          name: tdlib-linux-x64
-          path: tdlib-v${{ needs.resolve.outputs.version }}-linux-x64.tar.gz
+          name: tdlib-${{ matrix.platform }}
+          path: tdlib-v${{ needs.resolve.outputs.version }}-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -464,156 +493,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: .ccache
-          key: ccache-linux-${{ needs.resolve.outputs.commit }}
-
-  linux_musl:
-    name: linux-x64-musl (gcc, alpine)
-    needs: resolve
-    if: needs.resolve.outputs.build == 'true'
-    runs-on: ubuntu-24.04
-    container: alpine:3.22
-    timeout-minutes: 300
-    env:
-      TD_VERSION: ${{ needs.resolve.outputs.version }}
-      TD_COMMIT: ${{ needs.resolve.outputs.commit }}
-      TD_REF: ${{ needs.resolve.outputs.ref }}
-      TD_JOBS: "4"
-    steps:
-      - name: Install build dependencies
-        run: |
-          apk add --no-cache bash git curl tar zstd gcompat \
-            build-base cmake ninja gperf ccache openssl-dev zlib-dev linux-headers
-
-      - name: Checkout TDLib ${{ needs.resolve.outputs.version }} (${{ needs.resolve.outputs.ref }})
-        shell: bash
-        run: |
-          set -euo pipefail
-          git init -q td
-          cd td
-          git remote add origin "$TD_REPO"
-          if ! git fetch -q --depth 1 origin "$TD_COMMIT"; then
-            echo "fetch by sha failed, falling back to ref clone"
-            git fetch -q --depth 1 origin "$TD_REF"
-          fi
-          git checkout -q FETCH_HEAD
-          echo "checked out $(git rev-parse HEAD) - $(git log -1 --format=%s)"
-
-      - name: Restore ccache
-        id: ccache
-        uses: actions/cache/restore@v6
-        with:
-          path: .ccache
-          key: ccache-linux-musl-${{ needs.resolve.outputs.commit }}
-          restore-keys: |
-            ccache-linux-musl-
-
-      - name: Build tdjson
-        shell: bash
-        run: |
-          set -euo pipefail
-          export CCACHE_DIR="$PWD/.ccache"
-          export CCACHE_COMPILERCHECK=content
-          export CCACHE_NOHASHDIR=1
-          export CCACHE_MAXSIZE=2G
-          {
-            echo "gcc=$(gcc -dumpversion)"
-            echo "cmake=$(cmake --version | head -1)"
-            echo "ninja=$(ninja --version)"
-            echo "ccache=$(ccache --version | head -1)"
-            echo "openssl=$(apk info -v openssl-dev)"
-            echo "zlib=$(apk info -v zlib-dev)"
-            echo "gperf=$(gperf --version | head -1)"
-            echo "musl=$(ldd --version | head -1)"
-          } > toolchain.txt
-          cat toolchain.txt
-
-          # Alpine's openssl/zlib are musl-built: no glibc dependency
-          cmake -S td -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$PWD/tdlib" \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DTD_INSTALL_STATIC_LIBRARIES=OFF \
-            -DTD_ENABLE_LTO=OFF
-
-          cmake --build build --target tdjson --parallel "$TD_JOBS"
-
-          find build -maxdepth 1 -name 'libtdjson.so.*' -type f -exec strip --strip-unneeded {} \;
-          cmake --install build
-
-          echo "--- so:"
-          ls -lh tdlib/lib/libtdjson.so*
-          echo "--- needed:"
-          readelf -d tdlib/lib/libtdjson.so | grep NEEDED || true
-          echo "--- ldd:"
-          ldd tdlib/lib/libtdjson.so
-          ccache -s || true
-
-      - name: Smoke test tdjson
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat > smoke.c <<'EOF'
-          #include <td/telegram/td_json_client.h>
-          #include <stdio.h>
-          #include <string.h>
-          int main(void) {
-            void *client = td_json_client_create();
-            const char *r = td_json_client_execute(client, "{\"@type\":\"getOption\",\"name\":\"version\"}");
-            int ok = r != NULL && strstr(r, "\"@type\":\"optionValueString\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
-            printf("tdjson smoke: %s\n", r ? r : "NULL");
-            td_json_client_destroy(client);
-            return ok ? 0 : 1;
-          }
-          EOF
-          gcc -Itdlib/include -Ltdlib/lib -Wl,-rpath,"$PWD/tdlib/lib" -o smoke smoke.c -ltdjson
-          ./smoke
-
-      - name: Package
-        shell: bash
-        run: |
-          set -euo pipefail
-          name="tdlib-v${TD_VERSION}-linux-x64-musl"
-          stage="$PWD/stage/$name"
-          mkdir -p "$stage/lib"
-          cp -a tdlib/include "$stage/"
-          cp -a tdlib/lib/libtdjson.so* "$stage/lib/"
-          cp td/LICENSE_1_0.txt "$stage/"
-          rm -rf "$stage/lib/cmake" "$stage/lib/pkgconfig" || true
-
-          {
-            echo "tdlib_version: ${TD_VERSION}"
-            echo "platform: linux-x64-musl"
-            echo "arch: x64"
-            echo "toolchain: gcc (alpine:3.22, musl)"
-            echo "commit: ${TD_COMMIT}"
-            echo "ref: ${TD_REF}"
-            echo "built_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          } > "$stage/BUILD_INFO.txt"
-          cat toolchain.txt >> "$stage/BUILD_INFO.txt"
-
-          test -f "$stage/include/td/telegram/td_json_client.h"
-          test -f "$stage/include/td/telegram/tdjson_export.h"
-          test -e "$stage/lib/libtdjson.so"
-          test -e "$stage/lib/libtdjson.so.${TD_VERSION}"
-
-          tar -C "$PWD/stage" -czf "$name.tar.gz" "$name"
-          ls -lh "$name.tar.gz"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: tdlib-linux-x64-musl
-          path: tdlib-v${{ needs.resolve.outputs.version }}-linux-x64-musl.tar.gz
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Save ccache
-        if: always() && steps.ccache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: .ccache
-          key: ccache-linux-musl-${{ needs.resolve.outputs.commit }}
+          key: ccache-${{ matrix.ccache_key }}-${{ needs.resolve.outputs.commit }}
 
   macos:
     name: macos-arm64 (clang)
@@ -632,18 +512,14 @@ jobs:
       HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
       HOMEBREW_NO_ENV_HINTS: "1"
     steps:
-      - name: Checkout TDLib ${{ needs.resolve.outputs.version }} (${{ needs.resolve.outputs.ref }})
-        run: |
-          set -euo pipefail
-          git init -q td
-          cd td
-          git remote add origin "$TD_REPO"
-          if ! git fetch -q --depth 1 origin "$TD_COMMIT"; then
-            echo "fetch by sha failed, falling back to ref clone"
-            git fetch -q --depth 1 origin "$TD_REF"
-          fi
-          git checkout -q FETCH_HEAD
-          echo "checked out $(git rev-parse HEAD) - $(git log -1 --format=%s)"
+      - uses: actions/checkout@v7
+
+      - name: Fetch TDLib ${{ needs.resolve.outputs.version }} (${{ needs.resolve.outputs.ref }})
+        uses: ./.github/actions/tdlib-fetch
+        with:
+          repo: ${{ env.TD_REPO }}
+          commit: ${{ needs.resolve.outputs.commit }}
+          ref: ${{ needs.resolve.outputs.ref }}
 
       - name: Install build dependencies
         run: |
@@ -700,25 +576,6 @@ jobs:
           otool -L tdlib/lib/libtdjson.dylib
           ccache -s || true
 
-      - name: Smoke test tdjson
-        run: |
-          set -euo pipefail
-          cat > smoke.c <<'EOF'
-          #include <td/telegram/td_json_client.h>
-          #include <stdio.h>
-          #include <string.h>
-          int main(void) {
-            void *client = td_json_client_create();
-            const char *r = td_json_client_execute(client, "{\"@type\":\"getOption\",\"name\":\"version\"}");
-            int ok = r != NULL && strstr(r, "\"@type\":\"optionValueString\"") != NULL && strstr(r, "\"@type\":\"error\"") == NULL;
-            printf("tdjson smoke: %s\n", r ? r : "NULL");
-            td_json_client_destroy(client);
-            return ok ? 0 : 1;
-          }
-          EOF
-          clang -Itdlib/include -Ltdlib/lib -Wl,-rpath,"$PWD/tdlib/lib" -o smoke smoke.c -ltdjson
-          ./smoke
-
       - name: Package
         run: |
           set -euo pipefail
@@ -748,6 +605,13 @@ jobs:
           tar -C "$PWD/stage" -czf "$name.tar.gz" "$name"
           ls -lh "$name.tar.gz"
 
+      - name: Smoke test packaged archive
+        uses: ./.github/actions/tdlib-smoke
+        with:
+          archive: tdlib-v${{ needs.resolve.outputs.version }}-macos-arm64.tar.gz
+          name: tdlib-v${{ needs.resolve.outputs.version }}-macos-arm64
+          cc: clang
+
       - uses: actions/upload-artifact@v7
         with:
           name: tdlib-macos-arm64
@@ -765,11 +629,15 @@ jobs:
 
   release:
     name: Publish release
-    needs: [resolve, windows, linux, linux_musl, macos]
-    if: needs.resolve.outputs.build == 'true' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.linux_musl.result == 'success' && needs.macos.result == 'success'
+    needs: [resolve, windows, linux, macos]
+    if: needs.resolve.outputs.build == 'true' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success'
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -791,10 +659,21 @@ jobs:
           ls -lh
           cat SHA256SUMS
 
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/tdjson-windows-x64.zip
+            dist/tdjson-linux-x64.tar.gz
+            dist/tdjson-linux-x64-musl.tar.gz
+            dist/tdjson-macos-arm64.tar.gz
+
       - name: Publish ${{ needs.resolve.outputs.tag }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
           VER: ${{ needs.resolve.outputs.version }}
           COMMIT: ${{ needs.resolve.outputs.commit }}
           REF: ${{ needs.resolve.outputs.ref }}
@@ -803,6 +682,7 @@ jobs:
           PREV: ${{ needs.resolve.outputs.prev }}
         run: |
           set -euo pipefail
+          BASE="${SERVER_URL}/${REPO}"
           {
             echo "Prebuilt **TDLib v${VER}** — Windows x64, Linux x64 (glibc + musl), macOS arm64."
             echo
@@ -818,10 +698,10 @@ jobs:
             echo
             echo '| Asset | Platform |'
             echo '|---|---|'
-            echo '| [`tdjson-windows-x64.zip`](https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-windows-x64.zip) | Windows x64, MinGW UCRT64 |'
-            echo '| [`tdjson-linux-x64.tar.gz`](https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-linux-x64.tar.gz) | Linux x64, glibc >= 2.39 |'
-            echo '| [`tdjson-linux-x64-musl.tar.gz`](https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-linux-x64-musl.tar.gz) | Linux x64, musl (Alpine) |'
-            echo '| [`tdjson-macos-arm64.tar.gz`](https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-macos-arm64.tar.gz) | macOS arm64 (Apple Silicon) |'
+            echo "| [\`tdjson-windows-x64.zip\`](${BASE}/releases/latest/download/tdjson-windows-x64.zip) | Windows x64, MinGW UCRT64 |"
+            echo "| [\`tdjson-linux-x64.tar.gz\`](${BASE}/releases/latest/download/tdjson-linux-x64.tar.gz) | Linux x64, glibc >= 2.39 |"
+            echo "| [\`tdjson-linux-x64-musl.tar.gz\`](${BASE}/releases/latest/download/tdjson-linux-x64-musl.tar.gz) | Linux x64, musl (Alpine) |"
+            echo "| [\`tdjson-macos-arm64.tar.gz\`](${BASE}/releases/latest/download/tdjson-macos-arm64.tar.gz) | macOS arm64 (Apple Silicon) |"
             echo
             echo '### Contents'
             echo
@@ -837,14 +717,19 @@ jobs:
             echo "  LICENSE_1_0.txt"
             echo '```'
             echo
-            echo 'All builds: Release, LTO off, only `tdjson` target, stripped, smoke-tested (`getOption "version"`).'
+            echo 'All builds: Release, LTO off, only `tdjson` target, stripped, smoke-tested on the unpacked archive (`getOption "version"`).'
             echo 'Windows: static OpenSSL + zlib. Linux glibc: system OpenSSL 3 + zlib. Linux musl: Alpine OpenSSL 3 + zlib (musl-built, no glibc). macOS: Homebrew OpenSSL 3 (dynamic) + system zlib.'
             echo
             echo '### Verify'
             echo '```bash'
-            echo 'curl -fsSLO https://github.com/rxzsu/tdjson-builds/releases/latest/download/SHA256SUMS'
-            echo 'curl -fsSLO https://github.com/rxzsu/tdjson-builds/releases/latest/download/tdjson-linux-x64.tar.gz'
+            echo "curl -fsSLO ${BASE}/releases/latest/download/SHA256SUMS"
+            echo "curl -fsSLO ${BASE}/releases/latest/download/tdjson-linux-x64.tar.gz"
             echo 'grep tdjson-linux-x64.tar.gz SHA256SUMS | sha256sum -c -'
+            echo '```'
+            echo
+            echo '### Verify build provenance'
+            echo '```bash'
+            echo "gh attestation verify tdjson-linux-x64.tar.gz --repo ${REPO}"
             echo '```'
           } > notes.md
 

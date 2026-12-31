@@ -1,0 +1,76 @@
+name: Smoke test packaged archive
+description: Unpack a release archive into ./verify, link the smoke test against it and run it
+
+inputs:
+  archive:
+    description: Archive produced by the Package step, relative to the workspace root
+    required: true
+  name:
+    description: Top-level directory inside the archive
+    required: true
+  cc:
+    description: C compiler for Unix smoke tests
+    required: false
+    default: gcc
+
+runs:
+  using: composite
+  steps:
+    - name: Extract (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        SMOKE_ARCHIVE: ${{ inputs.archive }}
+      run: |
+        if (Test-Path verify) { Remove-Item -Recurse -Force verify }
+        Expand-Archive -Path $env:SMOKE_ARCHIVE -DestinationPath verify
+
+    - name: Extract (Unix)
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        SMOKE_ARCHIVE: ${{ inputs.archive }}
+      run: |
+        set -euo pipefail
+        rm -rf verify
+        mkdir -p verify
+        tar -xzf "$SMOKE_ARCHIVE" -C verify
+
+    - name: Compile smoke test (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        SMOKE_NAME: ${{ inputs.name }}
+      run: |
+        msys2 -c 'set -eu; export PATH=/ucrt64/bin:$PATH; cd verify; gcc -I$SMOKE_NAME/include -L$SMOKE_NAME/lib -o smoke.exe ../.github/actions/tdlib-smoke/smoke.c -ltdjson; cp -f smoke.exe $SMOKE_NAME/bin/smoke.exe'
+
+    - name: Run smoke test (Windows, clean PATH)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        SMOKE_NAME: ${{ inputs.name }}
+      run: |
+        $exe = Join-Path $PWD "verify/$env:SMOKE_NAME/bin/smoke.exe"
+        if (-not (Test-Path $exe)) { throw "smoke.exe not found at $exe" }
+        $old = $env:PATH
+        # only system32: the bundled MinGW runtime DLLs must be found next to the exe
+        $env:PATH = "$env:SystemRoot\System32"
+        try {
+          & $exe
+          if ($LASTEXITCODE -ne 0) { throw "smoke test failed with exit code $LASTEXITCODE" }
+        } finally {
+          $env:PATH = $old
+        }
+
+    - name: Smoke test (Unix)
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        SMOKE_NAME: ${{ inputs.name }}
+        SMOKE_CC: ${{ inputs.cc }}
+      run: |
+        set -euo pipefail
+        lib="$PWD/verify/$SMOKE_NAME/lib"
+        "$SMOKE_CC" -I"$PWD/verify/$SMOKE_NAME/include" -L"$lib" \
+          -Wl,-rpath,"$lib" -o verify/smoke .github/actions/tdlib-smoke/smoke.c -ltdjson
+        verify/smoke

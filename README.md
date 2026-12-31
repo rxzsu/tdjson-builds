@@ -10,7 +10,7 @@
 
 ## Русский
 
-Готовые сборки `tdjson` из [TDLib](https://github.com/tdlib/td) для **Windows x64**, **Linux x64 (glibc и musl)** и **macOS arm64**. Пересобираются автоматически из upstream-ветки `tdlib/td` master.
+Готовые сборки `tdjson` из [TDLib](https://github.com/tdlib/td) для **Windows x64**, **Linux x64 (glibc и musl)** и **macOS arm64**. Пересобираются автоматически из upstream-ветки `tdlib/td` master, новые upstream-теги `v1.8.x` — при первом появлении.
 
 ### Что в релизах
 
@@ -24,7 +24,9 @@
 | `tdlib-v<ver>-macos-arm64.tar.gz` | macOS arm64 (Apple Silicon) | clang (macos-26) |
 | `SHA256SUMS` | — | проверка: `sha256sum -c SHA256SUMS` |
 
-Все сборки: `Release`, LTO off, только target `tdjson`, `strip`, обязательный smoke-тест (`td_json_client_create` + `getOption "version"`).
+Все сборки: `Release`, LTO off, только target `tdjson`, `strip`, обязательный smoke-тест по распакованному архиву (`td_json_client_create` + `getOption "version"`).
+
+Каждый релиз получает build provenance attestation (Sigstore) на стабильные ассеты — проверить: `gh attestation verify tdjson-linux-x64.tar.gz --repo rxzsu/tdjson-builds`.
 
 ```
 tdlib-v<ver>-windows-x64/       tdlib-v<ver>-linux-x64[-musl]/   tdlib-v<ver>-macos-arm64/
@@ -57,19 +59,19 @@ grep tdjson-linux-x64.tar.gz SHA256SUMS | sha256sum -c -
 
 ### Политика релизов
 
-Ежедневный cron проверяет upstream master и запускает сборку, только если появились новые коммиты **и** выполнено хотя бы одно условие:
+Ежедневный cron сначала ищет в `tdlib/td` новые теги версий (`v1.8.x`): если для тега ещё нет релиза, собирается он (приоритетнее master). Если новых тегов нет, проверяется upstream master и сборка запускается, только если появились новые коммиты **и** выполнено хотя бы одно условие:
 
 - с прошлого master-релиза набралось **10 новых коммитов**;
 - прошлому релизу **3 дня** или больше.
 
-Нет новых коммитов — ничего не собирается. Upstream-теги версий (`v1.8.x`) собираются один раз, при первом появлении.
+Нет новых коммитов — ничего не собирается. Upstream-теги версий собираются один раз, при первом появлении.
 
 Ручной запуск (`workflow_dispatch`):
 
 | Вход | По умолчанию | Смысл |
 |---|---|---|
 | `ref` | `master` | Ref TDLib: `master` или тег/версия вроде `1.8.72` |
-| `force` | `true` | Пересобрать и перезалить, даже если релиз уже есть |
+| `force` | `false` | Пересобрать и перезалить, даже если релиз уже есть |
 | `min_commits` | `10` | Порог новых коммитов для master (можно `0`) |
 | `max_age_days` | `3` | Максимальный возраст прошлого релиза до пересборки (можно `0`) |
 
@@ -172,11 +174,11 @@ lib.td_json_client_destroy(c)
 - **Кэш пакетов MSYS2** через `msys2/setup-msys2` (`cache: true`, `update: false`).
 - Собирается только target `tdjson` (без тестов и статических либ), LTO off.
 - Все 4 сборки собираются параллельно; релиз публикуется, только если все билды успешны.
-- Сам репо не чекаутится — только depth-1 fetch upstream-коммита.
+- Сам репо чекаутится depth-1 (нужен для composite-действий `.github/actions`), TDLib — отдельным depth-1 fetch upstream-коммита; fetch и smoke-тест вынесены в общие composite-действия.
 
 ### Лицензия
 
-Бинарники — сборки [TDLib](https://github.com/tdlib/td) под Boost Software License 1.0 (`LICENSE_1_0.txt` лежит в каждом архиве).
+Бинарники — сборки [TDLib](https://github.com/tdlib/td) под Boost Software License 1.0 (`LICENSE_1_0.txt` лежит в каждом архиве). Скрипты сборки в репо — под той же лицензией (`LICENSE`).
 
 ---
 
@@ -184,7 +186,7 @@ lib.td_json_client_destroy(c)
 
 [RU](#русский) | **EN**
 
-Prebuilt [TDLib](https://github.com/tdlib/td) `tdjson` shared libraries for **Windows x64**, **Linux x64 (glibc and musl)** and **macOS arm64**, rebuilt automatically from upstream `tdlib/td` master.
+Prebuilt [TDLib](https://github.com/tdlib/td) `tdjson` shared libraries for **Windows x64**, **Linux x64 (glibc and musl)** and **macOS arm64**, rebuilt automatically from upstream `tdlib/td` master; new upstream `v1.8.x` tags are built once, when first seen.
 
 ### What you get
 
@@ -198,7 +200,9 @@ Every release (`tdlib-v<version>-<sha>` for master builds, `tdlib-v<version>` fo
 | `tdlib-v<ver>-macos-arm64.tar.gz` | macOS arm64 (Apple Silicon) | clang (macos-26) |
 | `SHA256SUMS` | — | verify with `sha256sum -c SHA256SUMS` |
 
-All builds: `Release`, LTO off, only the `tdjson` target, stripped, smoke-tested (`td_json_client_create` + `getOption "version"`).
+All builds: `Release`, LTO off, only the `tdjson` target, stripped, smoke-tested on the unpacked archive (`td_json_client_create` + `getOption "version"`).
+
+Every release is attested with build provenance (Sigstore) for the stable assets — verify with `gh attestation verify tdjson-linux-x64.tar.gz --repo rxzsu/tdjson-builds`.
 
 ```
 tdlib-v<ver>-windows-x64/       tdlib-v<ver>-linux-x64[-musl]/   tdlib-v<ver>-macos-arm64/
@@ -231,19 +235,19 @@ grep tdjson-linux-x64.tar.gz SHA256SUMS | sha256sum -c -
 
 ### Release policy
 
-A daily scheduled workflow checks upstream master and builds only when there is something new **and** one of:
+A daily scheduled workflow first looks for new upstream version tags (`v1.8.x`) in `tdlib/td`: if a tag has no release yet, it is built (takes priority over master). Otherwise upstream master is checked and a build runs only when there is something new **and** one of:
 
 - at least **10 new upstream commits** since the last master release, or
 - the last release is **3 days old** or more.
 
-No new commits — nothing is built. Upstream version tags (`v1.8.x`) are built once, when first seen.
+No new commits — nothing is built. Upstream version tags are built once, when first seen.
 
 Manual runs (`workflow_dispatch`):
 
 | Input | Default | Meaning |
 |---|---|---|
 | `ref` | `master` | TDLib ref: `master` or a tag/version like `1.8.72` |
-| `force` | `true` | Rebuild and re-upload even if the release already exists |
+| `force` | `false` | Rebuild and re-upload even if the release already exists |
 | `min_commits` | `10` | Commit threshold for master (`0` allowed) |
 | `max_age_days` | `3` | Max age of the last release before rebuilding (`0` allowed) |
 
@@ -346,8 +350,8 @@ lib.td_json_client_destroy(c)
 - **MSYS2 package cache** via `msys2/setup-msys2` (`cache: true`, `update: false`).
 - Only the `tdjson` target is compiled (no tests, no static libs), LTO off.
 - All 4 builds run in parallel; the release job only runs when every build succeeds.
-- The repo itself is never checked out — only a depth-1 fetch of the upstream commit.
+- The repo itself is checked out depth-1 (needed for the composite actions in `.github/actions`); TDLib is fetched separately with a depth-1 fetch of the upstream commit; fetching and the smoke test live in shared composite actions.
 
 ### License
 
-Binaries are builds of [TDLib](https://github.com/tdlib/td), licensed under the Boost Software License 1.0 (`LICENSE_1_0.txt` is included in every archive).
+Binaries are builds of [TDLib](https://github.com/tdlib/td), licensed under the Boost Software License 1.0 (`LICENSE_1_0.txt` is included in every archive). The build scripts in this repo are under the same license (`LICENSE`).

@@ -1,0 +1,34 @@
+name: Fetch TDLib
+description: Depth-1 checkout of an upstream TDLib commit into ./td
+
+inputs:
+  repo:
+    description: Upstream git URL
+    required: true
+  commit:
+    description: Commit SHA to check out
+    required: true
+  ref:
+    description: Ref to fall back to when fetching by SHA fails
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch ${{ inputs.ref }}
+      shell: bash
+      env:
+        TD_REPO: ${{ inputs.repo }}
+        TD_COMMIT: ${{ inputs.commit }}
+        TD_REF: ${{ inputs.ref }}
+      run: |
+        set -euo pipefail
+        git init -q td
+        cd td
+        git remote add origin "$TD_REPO"
+        if ! git fetch -q --depth 1 origin "$TD_COMMIT"; then
+          echo "fetch by sha failed, falling back to ref clone"
+          git fetch -q --depth 1 origin "$TD_REF"
+        fi
+        git checkout -q FETCH_HEAD
+        echo "checked out $(git rev-parse HEAD) - $(git log -1 --format=%s)"
