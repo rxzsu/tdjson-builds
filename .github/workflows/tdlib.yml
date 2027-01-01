@@ -82,16 +82,20 @@ jobs:
 
           if [ -z "$req" ]; then
             # scheduled / push run: a fresh upstream version tag wins over master.
-            # newest v* tag that has no release yet.
+            # newest v* tag that has no release yet — exact tag build (tdlib-vX.Y.Z)
+            # or a master build of the same version (tdlib-vX.Y.Z-<sha>) both count.
             newest=""
+            releases=$(gh release list --limit 100 --json tagName -q '.[].tagName' || true)
             tags=$(git ls-remote --tags --refs "$TD_REPO" 'refs/tags/v*' \
                    | awk '{print $2}' | sed 's#^refs/tags/##' \
                    | grep -E '^v[0-9]+(\.[0-9]+)+$' | sort -Vr | head -n 30 || true)
             for t in $tags; do
-              if ! gh release view "tdlib-v${t#v}" >/dev/null 2>&1; then
-                newest="$t"
-                break
+              if printf '%s\n' "$releases" | grep -qx "tdlib-v${t#v}" \
+                 || printf '%s\n' "$releases" | grep -q "^tdlib-v${t#v}-"; then
+                continue
               fi
+              newest="$t"
+              break
             done
             if [ -n "$newest" ]; then
               ref="$newest"
